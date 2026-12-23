@@ -13,7 +13,6 @@
     - name: "Atualizar o cache do apt e todos os pacotes para a última versão"
       apt:
         update_cache: yes
-#        upgrade: dist
         autoremove: yes
         autoclean: yes
 
@@ -355,6 +354,48 @@
     - name: Exibir atalhos liberados na Área de trabalho
       debug:
         msg: "{{ atalhos_liberados.stdout_lines }}"
+
+    # ==========================================================
+    # INICIO PERSONALIZACAO APPS NA BARRA DE TAREFAS
+    # ==========================================================
+
+    - name: Personalizar barra de tarefas (remover Brave/Programas e fixar Chrome/Discord)
+      become: true
+      become_user: "{{ so_user }}"
+      shell: |
+        USER_UID=$(id -u)
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${USER_UID}/bus"
+
+        ATUAIS=$(gsettings get org.gnome.shell favorite-apps)
+        NOVOS=$(ATUAIS="$ATUAIS" python3 -c '
+        import os, ast
+        raw = os.environ.get("ATUAIS", "[]").strip()
+        if raw.startswith("@as "):
+            raw = raw[4:]
+        try:
+            apps = ast.literal_eval(raw)
+        except Exception:
+            apps = ["org.gnome.Nautilus.desktop"]
+
+        bloqueados = ("brave", "gnome.software", "gnome-software", "snap-store")
+        apps = [a for a in apps if not any(b in a.lower() for b in bloqueados)]
+
+        for app in ["google-chrome.desktop", "discord.desktop"]:
+            if app not in apps:
+                apps.append(app)
+
+        print(repr(apps))
+        ')
+
+        gsettings set org.gnome.shell favorite-apps "$NOVOS"
+        echo "Barra de tarefas: $NOVOS"
+      args:
+        executable: /bin/bash
+      register: barra_tarefas
+
+    - name: Exibir aplicativos fixados na barra de tarefas
+      debug:
+        msg: "{{ barra_tarefas.stdout_lines }}"
 
     # ==========================================================
     # RESUMO INSTALAÇÃO
