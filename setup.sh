@@ -72,7 +72,18 @@ get_input() {
     printf -v "$var_name" '%s' "$input"
 }
 
-get_input "Digite o so_user" SO_USER
+DEFAULT_USER="${SUDO_USER:-$(whoami)}"
+while true; do
+    read -e -p "Digite o so_user: " -i "$DEFAULT_USER" SO_USER
+    if [[ -z "$SO_USER" ]]; then
+        echo "ERRO: Este campo é obrigatório. Por favor, preencha."
+    elif ! id "$SO_USER" &>/dev/null || [[ ! -d "/home/$SO_USER" ]]; then
+        echo "ERRO: Usuário '$SO_USER' não existe ou não possui diretório /home/$SO_USER. Tente novamente."
+    else
+        echo "OK: Usuário '$SO_USER' validado."
+        break
+    fi
+done
 
 REPO_MSG=""
 while true; do
