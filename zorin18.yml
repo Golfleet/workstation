@@ -3,6 +3,7 @@
   hosts: localhost
   connection: local
   become: true
+  ignore_errors: true
   vars:
     so_user: 
     repo_url: 
@@ -12,7 +13,7 @@
     - name: "Atualizar o cache do apt e todos os pacotes para a última versão"
       apt:
         update_cache: yes
-        upgrade: dist
+#        upgrade: dist
         autoremove: yes
         autoclean: yes
 
@@ -227,7 +228,97 @@
       - name: Atualizando a imagem de boot (initramfs) para aplicar bloqueio USB
         command: update-initramfs -u
 
-    - name: Reboot
-      command:
-        cmd: "reboot"
-      become: yes
+    # ==========================================================
+    # INÍCIO: BLOQUEIO DE ATUALIZAÇÕES AUTOMÁTICAS DO SO
+    # ==========================================================
+    - block:
+        - name: Desativando atualizações automáticas do APT (20auto-upgrades)
+          copy:
+            dest: /etc/apt/apt.conf.d/20auto-upgrades
+            content: |
+              APT::Periodic::Update-Package-Lists "0";
+              APT::Periodic::Download-Upgradeable-Packages "0";
+              APT::Periodic::AutocleanInterval "0";
+              APT::Periodic::Unattended-Upgrade "0";
+            owner: root
+            group: root
+            mode: '0644'
+
+        - name: Desabilitando timers e serviço de atualizações em segundo plano
+          systemd:
+            name: '{{ item }}'
+            enabled: no
+            state: stopped
+          loop:
+            - apt-daily.timer
+            - apt-daily-upgrade.timer
+            - unattended-upgrades.service
+          ignore_errors: yes
+
+        - name: Desativando autostart do update-notifier e gnome-software
+          shell: |
+            [ -f /etc/xdg/autostart/update-notifier.desktop ] && mv /etc/xdg/autostart/update-notifier.desktop /etc/xdg/autostart/update-notifier.desktop.disabled || true
+            [ -f /etc/xdg/autostart/org.gnome.Software.desktop ] && mv /etc/xdg/autostart/org.gnome.Software.desktop /etc/xdg/autostart/org.gnome.Software.desktop.disabled || true
+
+        - name: Criando diretórios de política global dconf
+          file:
+            path: '{{ item }}'
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+          loop:
+            - /etc/dconf/profile
+            - /etc/dconf/db/local.d/locks
+
+        - name: Configurando perfil dconf para aplicar política local
+          copy:
+            dest: /etc/dconf/profile/user
+            content: |
+              user-db:user
+              system-db:local
+            owner: root
+            group: root
+            mode: '0644'
+
+        - name: Criando política dconf para desativar avisos e downloads de atualização
+          copy:
+            dest: /etc/dconf/db/local.d/00-disable-updates
+            content: |
+              [org/gnome/software]
+              download-updates=false
+              download-updates-notify=false
+              allow-updates=false
+
+              [com/ubuntu/update-notifier]
+              no-show-notifications=true
+              auto-launch=false
+            owner: root
+            group: root
+            mode: '0644'
+
+        - name: Travando chaves dconf para impedir alteração pelos usuários
+          copy:
+            dest: /etc/dconf/db/local.d/locks/disable-updates
+            content: |
+              /org/gnome/software/download-updates
+              /org/gnome/software/download-updates-notify
+              /org/gnome/software/allow-updates
+              /com/ubuntu/update-notifier/no-show-notifications
+              /com/ubuntu/update-notifier/auto-launch
+            owner: root
+            group: root
+            mode: '0644'
+
+        - name: Aplicando base de políticas dconf
+          command: dconf update
+
+        - name: Mascarando serviço PackageKit para bloquear atualizações pela interface gráfica
+          systemd:
+            name: packagekit.service
+            masked: yes
+            state: stopped
+          ignore_errors: yes
+    # ==========================================================
+    # FIM: BLOQUEIO DE ATUALIZAÇÕES AUTOMÁTICAS DO SO
+    # ==========================================================
